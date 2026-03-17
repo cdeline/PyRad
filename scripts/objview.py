@@ -8,7 +8,7 @@
     http://radiance-online.org/cgi-bin/viewcvs.cgi/ray/src/util/objview.pl
 
     Axel's script inturn is a re-write of Greg Ward's original c-shell script.
-
+    https://github.com/gmischler/PyRad
     Sarith Subramaniam <sarith@sarith.in>,2016.
 """
 
@@ -18,21 +18,9 @@ import sys
 import argparse
 import tempfile
 import shutil
+import pyradiance
 
 __all__ = ('main')
-
-if __name__ == '__main__' and not getattr(sys, 'frozen', False):
-    _rp = os.environ.get('RAYPATH')
-    if not _rp:
-        print('No RAYPATH, unable to find support library');
-        sys.exit(-1)
-    for _p in _rp.split(os.path.pathsep):
-        if os.path.isdir(os.path.join(_p, 'pyradlib')):
-            if _p not in sys.path: sys.path.insert(0, _p)
-            break
-    else:
-        print('Support library not found on RAYPATH');
-        sys.exit(-1)
 
 from pyradlib.pyrad_proc import Error, ProcMixin
 
@@ -95,14 +83,18 @@ class Objview(ProcMixin):
         self.writeFiles()
 
         if self.useGl:
-            cmdString = ['glrad']+self.radOptions+[self.rifFile]
+            #cmdString = ['glrad']+self.radOptions+[self.rifFile]
+            self.raise_on_error("Run glRad", "glRad is not yet implemented in PyRadiance. "
+                                        "Please use the original objview.pl script for now.")
         else:
             if outputDevice:
-                cmdString = ['rad']+['-o',outputDevice]+self.radOptions+[self.rifFile]
+                #cmdString = ['rad']+['-o',outputDevice]+self.radOptions+[self.rifFile]
+                pyradiance.util.rad(inp=self.rifFile, varstr=[f'-o {outputDevice}']+self.radOptions)
             else:
-                cmdString = ['rad'] +  self.radOptions + [self.rifFile]
+                #cmdString = inp=[self.rifFile], varstr=self.radOptions
+                pyradiance.util.rad(inp=self.rifFile, varstr=self.radOptions)
 
-        self.call_one(cmdString,'start rad')
+        #self.call_one(cmdString,'start rad')
 
     def createTemp(self):
         """Create temporary files and directories needed for objview"""
