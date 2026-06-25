@@ -3,23 +3,16 @@
 
 Drop-in replacement for the original csh script by Greg Ward.
 2016 - Georg Mischler
+2026 - Chris Deline - updated to use pyradiance library for pfilt, 
+       pvalue, total, and rcalc functions.  Remove self.tmpfile and
+	   use in-memory bytes for intermediate data.  Still needs to 
+	   call RADIANCE file histo for final histogram computation. 
 '''
 __all__ = ('main')
 import sys
 import os
-import tempfile
 import argparse
-
-if __name__ == '__main__' and not getattr(sys, 'frozen', False):
-	_rp = os.environ.get('RAYPATH')
-	if not _rp:
-		print('No RAYPATH, unable to find support library'); sys.exit(-1)
-	for _p in _rp.split(os.path.pathsep):
-		if os.path.isdir(os.path.join(_p, 'pyradlib')):
-			if _p not in sys.path: sys.path.insert(0, _p)
-			break
-	else:
-		print('Support library not found on RAYPATH'); sys.exit(-1)
+import pyradiance
 
 from pyradlib.pyrad_proc import PIPE, Error, ProcMixin
 
@@ -30,56 +23,65 @@ class Phisto(ProcMixin):
 		self.donothing = args.N
 		self.verbose = args.V or self.donothing
 		self.imgfiles = args.picture[0]
-		if self.donothing:
-			self.tmpfile = '<tmpfile>'
-		else:
-			self.tmpfile = tempfile.TemporaryFile()
 		self.run()
 
+	def _filter_image(self, image):
+		'''Run pfilt then pvalue on one image (path or bytes), return float bytes.'''
+		filtered = pyradiance.pfilt(image, xres='128', yres='128',
+									pixel_aspect=1, one_pass=True)
+		return pyradiance.pvalue(filtered, original=True,
+								header=False, resstr=False,
+								outform='f', brightness=True)
+
 	def run(self):
-		pf_cmd = ['pfilt', '-1', '-x', '128', '-y', '128', '-p', '1']
-		pv_cmd = ['pvalue', '-o', '-h', '-H', '-df', '-b']
-		if not self.imgfiles:
-			self.call_two(pf_cmd, pv_cmd,
-					'extract image values', 'filter image values',
-					out=self.tmpfile)
+		if self.donothing:
+			if self.verbose:
+				sys.stderr.write(
+					'### pfilt -1 -x 128 -y 128 -p 1 [picture]'
+					' | pvalue -o -h -H -df -b\n')
+			self.tmpdata = b''
 		else:
-			for fname in self.imgfiles: # check first
-				if not os.path.isfile(fname):
+			if not self.imgfiles:
+				self.tmpdata = self._filter_image(sys.stdin.buffer.read())
+			else:
+				for fname in self.imgfiles:
 					self.raise_on_error('open file "%s"' % fname,
-							'File not found.')
-			for fname in self.imgfiles:
-				p = self.call_two(pf_cmd + [fname], pv_cmd,
-						'extract image values', 'filter image values',
-						out=self.tmpfile)
+						'File not found.')
+				self.tmpdata = b''
+				for fname in self.imgfiles:
+					self.tmpdata += self._filter_image(fname)
 		self.run_calcprocs()
 
 	def run_calcprocs(self):
-		lmin_t_cmd = ['total', '-if', '-l']
-		lmin_rc_cmd = ['rcalc', '-e', 'L=$1*179;$1=if(L-1e-7,log10(L)-.01,-7)']
-		if not self.donothing: self.tmpfile.seek(0)
-		lmin_proc = self.call_two(lmin_t_cmd, lmin_rc_cmd,
-			'extract lower limit', 'compute minimum',
-			_in=self.tmpfile, out=PIPE, universal_newlines=True)
-		lmax_t_cmd = ['total', '-if', '-u']
-		lmax_rc_cmd = ['rcalc', '-e', '$1=log10($1*179)+.01']
-		if not self.donothing: self.tmpfile.seek(0)
-		lmax_proc = self.call_two(lmax_t_cmd, lmax_rc_cmd,
-			'extract upper limit', 'compute maximum',
-			_in=self.tmpfile, out=PIPE, universal_newlines=True)
-		if self.donothing: # dry run, display dummy values
-			lmin = '<Lmin>'
-			lmax = '<Lmax>'
+		if self.donothing:
+			lmin, lmax = '<Lmin>', '<Lmax>'
 		else:
-			lmin = lmin_proc[1].stdout.read().strip()
-			lmax = lmax_proc[1].stdout.read().strip()
-		rc_cmd = ['rcalc', '-if', '-e', 'L=$1*179;cond=L-1e-7;$1=log10(L)']
-		hi_cmd = ['histo', lmin, lmax, '777']
-		if not self.donothing: self.tmpfile.seek(0)
-		res_proc = self.call_two(rc_cmd, hi_cmd,
-			'extract records', 'compute histogram',
-			_in=self.tmpfile)
+			lmin_total = pyradiance.total(self.tmpdata, find_min=True, inform='f')
+			lmin = pyradiance.rcalc(lmin_total,
+					expr='L=$1*179;$1=if(L-1e-7,log10(L)-.01,-7)').decode().strip()
 
+			lmax_total = pyradiance.total(self.tmpdata, find_max=True, inform='f')
+			lmax = pyradiance.rcalc(lmax_total,
+					expr='$1=log10($1*179)+.01').decode().strip()
+
+		rc_data = None
+		if not self.donothing:
+			rc_data = pyradiance.rcalc(self.tmpdata, inform='f',
+									   expr='L=$1*179;cond=L-1e-7;$1=log10(L)')
+		hi_cmd = ['histo', lmin, lmax, '777']
+		hi_proc = self.call_one(hi_cmd, 'compute histogram', _in=PIPE, out=PIPE)
+		if not self.donothing:
+			hi_proc.stdin.write(rc_data)
+			hi_proc.stdin.close()
+			self.histo_lines = [l.decode() for l in hi_proc.stdout.readlines()]
+			hi_proc.stdout.close()
+			res = hi_proc.wait()
+			if res != 0:
+				self.raise_on_error('compute histogram',
+						'Nonzero exit (%d) from histo' % res)
+			sys.stdout.write(''.join(self.histo_lines))
+		else:
+			self.histo_lines = []
 
 def main():
 	''' This is a command line script and not currently usable as a module.

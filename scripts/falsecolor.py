@@ -3,6 +3,7 @@
 
 Drop-in replacement for the original Perl script by Greg Ward.
 2002 - 2016 Georg Mischler
+https://github.com/gmischler/PyRad
 '''
 __all__ = ('main')
 import os
@@ -10,7 +11,8 @@ import sys
 import math
 import tempfile
 import argparse
-
+import pyradiance
+"""
 if __name__ == '__main__' and not getattr(sys, 'frozen', False):
 	_rp = os.environ.get('RAYPATH')
 	if not _rp:
@@ -21,7 +23,7 @@ if __name__ == '__main__' and not getattr(sys, 'frozen', False):
 			break
 	else:
 		print('Support library not found on RAYPATH'); sys.exit(-1)
-
+"""
 from pyradlib.pyrad_proc import PIPE, Error, ProcMixin
 
 SHORTPROGN = os.path.splitext(os.path.basename(sys.argv[0]))[0]
@@ -318,12 +320,19 @@ class Falsecolor(ProcMixin):
 	def autoscale(self):
 		scale = self.params.get('scale')
 		if isinstance(scale, str) and scale.strip()[0] in 'aA':
-			histo_cmd = ['phisto', self.params['picture']]
-			hi_proc = self.call_one(histo_cmd, 'create scaling histogram',
-					out=PIPE)
+			import importlib.util
+			_script_dir = os.path.dirname(os.path.abspath(__file__))
+			_spec = importlib.util.spec_from_file_location(
+					'phisto', os.path.join(_script_dir, 'phisto.py'))
+			_phisto_mod = importlib.util.module_from_spec(_spec)
+			_spec.loader.exec_module(_phisto_mod)
+			class _Args:
+				N = self.donothing
+				V = self.verbose
+				picture = [[self.params['picture']]]
+			phi = _phisto_mod.Phisto(_Args())
 			# apparently we want the second highest histogram value
-			histo = hi_proc.stdout.readlines()[-2]
-			hi_proc.stdout.close()
+			histo = phi.histo_lines[-2]
 			logmax = float(histo.split()[0])
 			self.params['scale'] = self.params['mult'] / 179 * 10** logmax
 
