@@ -16,8 +16,6 @@ import pyradiance
 from pyradiance.anci import BINPATH
 #import subprocess as sp
 
-
-
 from pyradlib.pyrad_proc import PIPE, Error, ProcMixin
 
 SHORTPROGN = os.path.splitext(os.path.basename(sys.argv[0]))[0]
