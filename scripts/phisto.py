@@ -4,9 +4,8 @@
 Drop-in replacement for the original csh script by Greg Ward.
 2016 - Georg Mischler
 2026 - Chris Deline - updated to use pyradiance library for pfilt, 
-       pvalue, total, and rcalc functions.  Remove self.tmpfile and
-	   use in-memory bytes for intermediate data.  Still needs to 
-	   call RADIANCE file histo for final histogram computation. 
+       pvalue, total, histo and rcalc functions.  Remove self.tmpfile and
+	   use in-memory bytes for intermediate data. 
 '''
 __all__ = ('main')
 import sys
@@ -15,7 +14,7 @@ import argparse
 import pyradiance
 
 from pyradlib.pyrad_proc import PIPE, Error, ProcMixin
-from pyradiance.anci import BINPATH, handle_called_process_error
+from pyradiance.anci import BINPATH
 
 SHORTPROGN = os.path.splitext(os.path.basename(sys.argv[0]))[0]
 
