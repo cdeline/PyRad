@@ -550,6 +550,24 @@ class Falsecolor(ProcMixin):
 
 	def create_palettes(self):
 		if self.params['showpal']:
+			comb_cmdl = ['pcompos', '-a', '1']
+			for pal in PALETTES:
+				fcimg = os.path.join(self.tmpdir, '%s.hdr' % pal)
+				lbimg = os.path.join(self.tmpdir, '%s_label.hdr' % pal)
+				ps_cmd = ('psign -cb 0 0 0 -cf 1 1 1 -h 20 %s'% pal).split()
+				self.call_one(ps_cmd, 'create sub-label', out=lbimg)
+
+				pcb_cmd = ['pcomb', '-f', self.pc0fn, '-e', 'v=x/256', '-e',
+						'ro=clip(%s_red(v));'
+						'go=clip(%s_grn(v));'
+						'bo=clip(%s_blu(v));' % (pal,pal,pal),
+						'-x', '256', '-y', '30']
+				self.call_one(pcb_cmd, 'create sub-image', out=fcimg)
+				comb_cmdl.extend((fcimg, lbimg))
+			self.call_one(comb_cmdl, 'compose palette image')
+
+	def create_palettes_NEW(self):
+		if self.params['showpal']:
 			palette_images = []
 			for pal in PALETTES:
 				fcimg = os.path.join(self.tmpdir, '%s.hdr' % pal)
