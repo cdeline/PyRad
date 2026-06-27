@@ -402,10 +402,11 @@ class Falsecolor(ProcMixin):
 			maxr, maxg, maxb = max_pt.R, max_pt.G, max_pt.B
 		minval = (minr*0.27 + ming*0.67 + minb*0.06) * self.params['mult']
 		maxval = (maxr*0.27 + maxg*0.67 + maxb*0.06) * self.params['mult']
-		cmd = ('psign -s -0.15 -a 2 -h 16 %.4g' % minval).split()
-		self.call_one(cmd,'create minimum label',out=self.params['minvpic_fn'])
-		cmd = ('psign -s -0.15 -a 2 -h 16 %.4g' % maxval).split()
-		self.call_one(cmd,'create maximum label',out=self.params['maxvpic_fn'])
+		if not self.donothing:
+			with open(self.params['minvpic_fn'], 'wb') as f:
+				f.write(pyradiance.px.psign('%.4g' % minval, spacing=-0.15, aspect=2, height=16))
+			with open(self.params['maxvpic_fn'], 'wb') as f:
+				f.write(pyradiance.px.psign('%.4g' % maxval, spacing=-0.15, aspect=2, height=16))
 
 	def create_scolpic(self):
 		fn = self.params['scolpic_fn']
@@ -430,21 +431,13 @@ class Falsecolor(ProcMixin):
 			else: y2 = y
 			psign_ilines.append('%.1f' % (scale * y2))
 		height = math.floor(self.params['legheight']/self.params['ndivs']+0.5)
-		psign_cmd = ('psign -s -0.15 -cf 1 1 1 -cb 0 0 0 -h %d'%height).split()
-
-		psign_proc = self.call_one(psign_cmd, 'create scale labels',
-				_in=PIPE, out=self.params['slabpic_fn'])
-		for line in psign_ilines:
-			# Py3 text is unicode, convert to ASCII
-			bline = (line + '\n').encode()
-			psign_proc.stdin.write(bline)
-		psign_proc.stdin.close()
-		# now we can wait for it
-		res = psign_proc.wait()
-		if res != 0:
-			self.raise_on_error(actstr,
-					'Nonzero exit (%d) from command [%s].'
-					% (res, self.qjoin(displ)))
+		if not self.donothing:
+			psign_cmd = [str(BINPATH / 'psign'),
+					'-s', '-0.15', '-cf', '1', '1', '1',
+					'-cb', '0', '0', '0', '-h', str(height)]
+			text_in = '\n'.join(psign_ilines).encode()
+			with open(self.params['slabpic_fn'], 'wb') as f:
+				f.write(sp.run(psign_cmd, input=text_in, stdout=sp.PIPE, check=True).stdout)
 		pc = pyradiance.Pcomb(expression='lo=1-gi(1)', fout=False)
 		pc.cmd.append(self.params['slabpic_fn'])
 		self.call_one(pc.cmd, 'create inverted label',
@@ -554,8 +547,10 @@ class Falsecolor(ProcMixin):
 			for pal in PALETTES:
 				fcimg = os.path.join(self.tmpdir, '%s.hdr' % pal)
 				lbimg = os.path.join(self.tmpdir, '%s_label.hdr' % pal)
-				ps_cmd = ('psign -cb 0 0 0 -cf 1 1 1 -h 20 %s'% pal).split()
-				self.call_one(ps_cmd, 'create sub-label', out=lbimg)
+				if not self.donothing:
+					with open(lbimg, 'wb') as f:
+						f.write(pyradiance.px.psign(pal, background=(0.0, 0.0, 0.0),
+								foreground=(1.0, 1.0, 1.0), height=20, fontfile=''))
 
 				pcb_cmd = ['pcomb', '-f', self.pc0fn, '-e', 'v=x/256', '-e',
 						'ro=clip(%s_red(v));'
@@ -572,8 +567,10 @@ class Falsecolor(ProcMixin):
 			for pal in PALETTES:
 				fcimg = os.path.join(self.tmpdir, '%s.hdr' % pal)
 				lbimg = os.path.join(self.tmpdir, '%s_label.hdr' % pal)
-				ps_cmd = ('psign -cb 0 0 0 -cf 1 1 1 -h 20 %s'% pal).split()
-				self.call_one(ps_cmd, 'create sub-label', out=lbimg)
+				if not self.donothing:
+					with open(lbimg, 'wb') as f:
+						f.write(pyradiance.px.psign(pal, background=(0.0, 0.0, 0.0),
+								foreground=(1.0, 1.0, 1.0), height=20, fontfile=''))
 
 				pc = pyradiance.Pcomb(xres=256, yres=30, fout=False)
 				pc.cmd.extend(['-f', self.pc0fn,
