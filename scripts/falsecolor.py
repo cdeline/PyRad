@@ -471,44 +471,29 @@ class Falsecolor(ProcMixin):
 		self.params['combpic_fn'] = os.path.join(self.tmpdir, 'comb.hdr')
 
 	def combine_pictures(self, extrema, legend):
-		pcB = pyradiance.Pcomb(fout=False)
-		pcB.cmd.extend(self.params['pc0args'])
-		pcB.cmd.extend(self.params['pc1args'])
-		pcB.cmd.append(self.params['picture'])
+		pcB_cmd = ([str(BINPATH / 'pcomb')]
+				+ self.params['pc0args'] + self.params['pc1args']
+				+ [self.params['picture']])
 		if self.params.get('cpict'):
-			pcB.cmd.append(self.params['cpict'])
-		if self.donothing:
-			return
-		pcB.has_input = True
-		pcB_result = pcB()
-		inputs = []
-		pos = []
-		per_image_thresholds = []
+			pcB_cmd.append(self.params['cpict'])
+		pcP_cmd = [str(BINPATH / 'pcompos')]
 		if legend:
-			inputs.extend([
-				self.params['scolpic_fn'],
-				self.params['slabinvpic_fn'],
-				self.params['slabpic_fn'],
-			])
-			pos.extend([
-				[0, 0],
-				[2, self.params['loff']-1],
-				[0, self.params['loff']],
-			])
-			per_image_thresholds.extend([None, ('+t', 0.1), ('-t', 0.5)])
-		inputs.append(pcB_result)
-		pos.append([self.params['legwidth'], 0])
-		per_image_thresholds.append(None)
+			leg_add = [
+				self.params['scolpic_fn'], '0', '0',
+				'+t', '0.1',
+				self.params['slabinvpic_fn'], '2', str(self.params['loff']-1),
+				'-t', '0.5',
+				self.params['slabpic_fn'], '0', str(self.params['loff']),]
+			pcP_cmd.extend(leg_add)
+		pcP_cmd.extend(['-', str(self.params['legwidth']), '0',])
 		if extrema:
-			inputs.extend([self.params['minvpic_fn'], self.params['maxvpic_fn']])
-			pos.extend([
-				[self.params['minposx'], self.params['minposy']],
-				[self.params['maxposx'], self.params['maxposy']],
-			])
-			per_image_thresholds.extend([None, None])
-		result = pyradiance.pcompos(
-				inputs, pos=pos, per_image_thresholds=per_image_thresholds)
-		sys.stdout.buffer.write(result)
+			extr_add = [self.params['minvpic_fn'],
+				str(self.params['minposx']), str(self.params['minposy']),
+				self.params['maxvpic_fn'],
+				str(self.params['maxposx']), str(self.params['maxposy']),]
+			pcP_cmd.extend(extr_add)
+		self.call_two(pcB_cmd, pcP_cmd,
+				'combine final picture', 'compose final picture')
 
 	def create_calfiles(self):
 		if self.donothing: return
@@ -560,31 +545,6 @@ class Falsecolor(ProcMixin):
 				self.call_one(pcb_cmd, 'create sub-image', out=fcimg)
 				comb_cmdl.extend((fcimg, lbimg))
 			self.call_one(comb_cmdl, 'compose palette image')
-
-	def create_palettes_NEW(self):
-		if self.params['showpal']:
-			palette_images = []
-			for pal in PALETTES:
-				fcimg = os.path.join(self.tmpdir, '%s.hdr' % pal)
-				lbimg = os.path.join(self.tmpdir, '%s_label.hdr' % pal)
-				if not self.donothing:
-					with open(lbimg, 'wb') as f:
-						f.write(pyradiance.px.psign(pal, background=(0.0, 0.0, 0.0),
-								foreground=(1.0, 1.0, 1.0), height=20, fontfile=''))
-
-				pc = pyradiance.Pcomb(xres=256, yres=30, fout=False)
-				pc.cmd.extend(['-f', self.pc0fn,
-						'-e', 'v=x/256',
-						'-e', 'ro=clip(%s_red(v));'
-						'go=clip(%s_grn(v));'
-						'bo=clip(%s_blu(v));' % (pal,pal,pal)])
-				if not self.donothing:
-					with open(fcimg, 'wb') as f:
-						f.write(pc())
-				palette_images.extend([fcimg, lbimg])
-			if not self.donothing:
-				result = pyradiance.pcompos(palette_images, ncols=1)
-				sys.stdout.buffer.write(result)
 
 	def gen_pcargs(self):
 		pc0argl = ['-f', self.pc0fn]
