@@ -12,6 +12,203 @@ import math
 import tempfile
 import argparse
 import pyradiance
+
+# Handle monkey-patching of pyradiance
+from pyradiance.anci import BINPATH, handle_called_process_error
+import subprocess as sp
+from pathlib import Path
+from typing import NamedTuple, Sequence
+
+class Pcomb:
+    def __init__(
+        self,
+        xres: None | int = None,
+        yres: None | int = None,
+        inform: str = "a",
+        fout: bool = True,
+        header: bool = False,
+        expression: None | str | Sequence[str] = None,
+        source: None | str | Sequence[str] = None,
+    ):
+        """combine Radiance pictures and/or float matrices
+
+        Args:
+            xres: horizontal resolution
+            yres: vertical resolution
+            inform: input data format. Default is "a" for ascii.
+            fout: if True, write output to file
+            header: if True, write header
+            expression: expression or list of expressions
+            source: source cal file or list of source cal files
+        """
+        self.stdin: None | bytes = None
+        self.cmd = [str(BINPATH / "pcomb")]
+        if xres is not None:
+            self.cmd.extend(["-x", str(xres)])
+        if yres is not None:
+            self.cmd.extend(["-y", str(yres)])
+        if inform != "a":
+            self.cmd.extend(["-i", inform])
+        if fout:
+            self.cmd.append("-ff")
+        if header:
+            self.cmd.append("-h")
+        if expression is not None:
+            if isinstance(expression, str):
+                self.cmd.extend(["-e", expression])
+            else:
+                for expr in expression:
+                    self.cmd.extend(["-e", expr])
+        if source is not None:
+            if isinstance(source, str):
+                self.cmd.extend(["-f", source])
+            else:
+                for src in source:
+                    self.cmd.extend(["-f", src])
+        # output dimensions alone are sufficient; no image input required
+        self.has_input = xres is not None and yres is not None
+
+    def add(
+        self,
+        image: "Path | str | bytes | Pcomb",
+        original: bool = False,
+        scaler: float = 1.0,
+    ) -> "Pcomb":
+        """Add images to command.
+
+        Args:
+            image: Input image file, bytes, or another Pcomb instance to pipe from
+            original: keep original exposure
+            scaler: Scaling factor
+
+        Returns:
+            self
+        """
+        if original:
+            self.cmd.append("-o")
+        self.cmd.extend(["-s", str(scaler)])
+        if isinstance(image, Pcomb):
+            if self.stdin is not None:
+                raise ValueError("Only one piped/bytes input is allowed with pcomb.")
+            self.stdin = image()
+            self.cmd.append("-")
+        elif isinstance(image, bytes):
+            if self.stdin is not None:
+                raise ValueError("Only one bytes input is allowed with pcomb.")
+            self.stdin = image
+            self.cmd.append("-")
+        elif isinstance(image, (str, Path)):
+            self.cmd.append(str(image))
+        else:
+            raise ValueError(f"Unsupported input type: {type(image)}")
+        self.has_input = True
+        return self
+
+    @handle_called_process_error
+    def __call__(self):
+        if not self.has_input:
+            raise ValueError("No input images, call .add() to add one")
+        return sp.run(self.cmd, input=self.stdin, stdout=sp.PIPE, check=True).stdout
+
+pyradiance.Pcomb = Pcomb
+
+@handle_called_process_error
+def pcompos(
+    inputs: Sequence[Path | str | bytes],
+    pos: None | Sequence[Sequence[float]] = None,
+    xres: None | int = None,
+    yres: None | int = None,
+    spacing: int = 0,
+    background: None | tuple[float, float, float] = None,
+    anchors: None | Sequence[str] = None,
+    header: bool = True,
+    lower_threashold: None | float = None,
+    upper_threshold: None | float = None,
+    label: None | str = None,
+    label_height: None | int = None,
+    ncols: None | int = None,
+    anchor_point: None | Sequence[str] = None,
+    per_image_thresholds: None | Sequence[None | tuple[str, float]] = None,
+) -> bytes:
+    """Composite Radiance pictures
+
+    Args:
+        inputs: list of input files
+        pos: list of positions
+        xres: horizontal resolution
+        yres: vertical resolution
+        spacing: spacing between images
+        background: background color
+        anchors: list of anchors
+        header: set to False if want to reduce header
+        lower_threashold: lower threshold applied globally before all images
+        upper_threshold: upper threshold applied globally before all images
+        label: label
+        label_height: label height
+        ncols: number of columns
+        anchor_point: anchor point
+        per_image_thresholds: per-image threshold flags as a sequence of
+            None or (flag, value) tuples where flag is '+t' or '-t'.
+            Inserted immediately before each corresponding input image.
+
+    Returns:
+        bytes: output of pcompos
+    """
+    cmd = [str(BINPATH / "pcompos")]
+    stdin = None
+    if ncols is not None:
+        cmd.extend(["-a", str(ncols)])
+        if spacing > 0:
+            cmd.extend(["-s", str(spacing)])
+        if anchor_point is not None:
+            cmd.extend(["-o", *anchor_point])
+    else:
+        if pos is None:
+            raise ValueError("Either pos or ncols must be specified")
+        if len(pos) != len(inputs):
+            raise ValueError("pos must have the same number of elements as inputs")
+        if xres is not None:
+            cmd.extend(["-x", str(xres)])
+        if yres is not None:
+            cmd.extend(["-y", str(yres)])
+        if background is not None:
+            cmd.extend(
+                ["-b", str(background[0]), str(background[1]), str(background[2])]
+            )
+        if lower_threashold is not None:
+            cmd.extend(["-t", str(lower_threashold)])
+        if upper_threshold is not None:
+            cmd.extend(["+t", str(upper_threshold)])
+        if label is not None:
+            if label == "":
+                cmd.append("-la")
+            else:
+                cmd.extend(["-l", label])
+            if label_height is not None:
+                cmd.extend(["-lh", str(label_height)])
+        if not header:
+            cmd.append("-h")
+        for i, input in enumerate(inputs):
+            if per_image_thresholds is not None and per_image_thresholds[i] is not None:
+                flag, value = per_image_thresholds[i]
+                cmd.extend([flag, str(value)])
+            if anchors is not None:
+                if anchors[i] is not None:
+                    cmd.append(f"={anchors[i]}")
+            if isinstance(input, (str, Path)):
+                cmd.append(str(input))
+            elif isinstance(input, bytes):
+                if stdin is not None:
+                    raise ValueError("Only one bytes input is allowed with pcompos.")
+                stdin = input
+                cmd.append("-")
+            else:
+                raise ValueError(f"Unsupported input type: {type(input)}")
+            cmd.extend(list(map(str, pos[i])))
+    return sp.run(cmd, input=stdin, stdout=sp.PIPE, check=True).stdout
+
+pyradiance.pcompos = pcompos
+
 """
 if __name__ == '__main__' and not getattr(sys, 'frozen', False):
 	_rp = os.environ.get('RAYPATH')
@@ -212,12 +409,14 @@ class Falsecolor(ProcMixin):
 
 	def create_scolpic(self):
 		fn = self.params['scolpic_fn']
-		cmd = (['pcomb'] + self.params['pc0args']
-				+ ['-e', 'v=(y+0.5)/yres;vleft=v;vright=v',
-				'-e', 'vbelow=(y-0.5)/yres;vabove=(y+1.5)/yres',
-				'-x', str(self.params['legwidth']),
-				'-y', str(self.params['legheight']), ])
-		self.call_one(cmd, 'create scale colors', out=fn)
+		pc = pyradiance.Pcomb(
+				xres=self.params['legwidth'],
+				yres=self.params['legheight'],
+				fout=False)
+		pc.cmd.extend(self.params['pc0args'])
+		pc.cmd.extend(['-e', 'v=(y+0.5)/yres;vleft=v;vright=v',
+				'-e', 'vbelow=(y-0.5)/yres;vabove=(y+1.5)/yres'])
+		self.call_one(pc.cmd, 'create scale colors', out=fn)
 
 	def create_slabpics(self):
 		psign_ilines = [self.params['label']]
@@ -246,8 +445,9 @@ class Falsecolor(ProcMixin):
 			self.raise_on_error(actstr,
 					'Nonzero exit (%d) from command [%s].'
 					% (res, self.qjoin(displ)))
-		invert_cmd = ['pcomb', '-e', 'lo=1-gi(1)', self.params['slabpic_fn']]
-		invert_proc = self.call_one(invert_cmd, 'create inverted label',
+		pc = pyradiance.Pcomb(expression='lo=1-gi(1)', fout=False)
+		pc.cmd.append(self.params['slabpic_fn'])
+		self.call_one(pc.cmd, 'create inverted label',
 			out=self.params['slabinvpic_fn'])
 
 	def make_tempfnames(self):
@@ -278,28 +478,44 @@ class Falsecolor(ProcMixin):
 		self.params['combpic_fn'] = os.path.join(self.tmpdir, 'comb.hdr')
 
 	def combine_pictures(self, extrema, legend):
-		pcB_cmd = (['pcomb'] + self.params['pc0args'] + self.params['pc1args']
-				+ [self.params['picture']])
+		pcB = pyradiance.Pcomb(fout=False)
+		pcB.cmd.extend(self.params['pc0args'])
+		pcB.cmd.extend(self.params['pc1args'])
+		pcB.cmd.append(self.params['picture'])
 		if self.params.get('cpict'):
-			pcB_cmd.append(self.params['cpict'])
-		pcP_cmd = ['pcompos']
+			pcB.cmd.append(self.params['cpict'])
+		if self.donothing:
+			return
+		pcB.has_input = True
+		pcB_result = pcB()
+		inputs = []
+		pos = []
+		per_image_thresholds = []
 		if legend:
-			leg_add = [
-				self.params['scolpic_fn'], '0', '0',
-				'+t', '0.1',
-				self.params['slabinvpic_fn'], '2', str(self.params['loff']-1),
-				'-t', '0.5',
-				self.params['slabpic_fn'], '0', str(self.params['loff']),]
-			pcP_cmd.extend(leg_add)
-		pcP_cmd.extend(['-', str(self.params['legwidth']), '0',])
+			inputs.extend([
+				self.params['scolpic_fn'],
+				self.params['slabinvpic_fn'],
+				self.params['slabpic_fn'],
+			])
+			pos.extend([
+				[0, 0],
+				[2, self.params['loff']-1],
+				[0, self.params['loff']],
+			])
+			per_image_thresholds.extend([None, ('+t', 0.1), ('-t', 0.5)])
+		inputs.append(pcB_result)
+		pos.append([self.params['legwidth'], 0])
+		per_image_thresholds.append(None)
 		if extrema:
-			extr_add = [self.params['minvpic_fn'],
-				str(self.params['minposx']), str(self.params['minposy']),
-				self.params['maxvpic_fn'],
-				str(self.params['maxposx']), str(self.params['maxposy']), ]
-			pcP_cmd.extend(extr_add)
-		self.call_two(pcB_cmd, pcP_cmd, 
-				'combine final picture','compose final picture')
+			inputs.extend([self.params['minvpic_fn'], self.params['maxvpic_fn']])
+			pos.extend([
+				[self.params['minposx'], self.params['minposy']],
+				[self.params['maxposx'], self.params['maxposy']],
+			])
+			per_image_thresholds.extend([None, None])
+		result = pyradiance.pcompos(
+				inputs, pos=pos, per_image_thresholds=per_image_thresholds)
+		sys.stdout.buffer.write(result)
 
 	def create_calfiles(self):
 		if self.donothing: return
@@ -334,21 +550,26 @@ class Falsecolor(ProcMixin):
 
 	def create_palettes(self):
 		if self.params['showpal']:
-			comb_cmdl = ['pcompos', '-a', '1']
+			palette_images = []
 			for pal in PALETTES:
 				fcimg = os.path.join(self.tmpdir, '%s.hdr' % pal)
 				lbimg = os.path.join(self.tmpdir, '%s_label.hdr' % pal)
 				ps_cmd = ('psign -cb 0 0 0 -cf 1 1 1 -h 20 %s'% pal).split()
 				self.call_one(ps_cmd, 'create sub-label', out=lbimg)
 
-				pcb_cmd = ['pcomb', '-f', self.pc0fn, '-e', 'v=x/256', '-e',
-						'ro=clip(%s_red(v));'
+				pc = pyradiance.Pcomb(xres=256, yres=30, fout=False)
+				pc.cmd.extend(['-f', self.pc0fn,
+						'-e', 'v=x/256',
+						'-e', 'ro=clip(%s_red(v));'
 						'go=clip(%s_grn(v));'
-						'bo=clip(%s_blu(v));' % (pal,pal,pal),
-						'-x', '256', '-y', '30']
-				self.call_one(pcb_cmd, 'create sub-image', out=fcimg)
-				comb_cmdl.extend((fcimg, lbimg))
-			self.call_one(comb_cmdl, 'compose palette image')
+						'bo=clip(%s_blu(v));' % (pal,pal,pal)])
+				if not self.donothing:
+					with open(fcimg, 'wb') as f:
+						f.write(pc())
+				palette_images.extend([fcimg, lbimg])
+			if not self.donothing:
+				result = pyradiance.pcompos(palette_images, ncols=1)
+				sys.stdout.buffer.write(result)
 
 	def gen_pcargs(self):
 		pc0argl = ['-f', self.pc0fn]
