@@ -184,30 +184,26 @@ class Falsecolor(ProcMixin):
 		self.combine_pictures(extrema=extrema, legend=legend)
 
 	def compute_extrema(self):
-		pex_cmd = ['pextrem', '-o', self.params['picture']]
 		if self.donothing: # bogus values for demonstration purposes
 			mins = '758 475 8.045565e-02 6.217769e-02 6.119852e-02'
 			maxs = '550 314 4.328220e+01 4.294798e+01 4.361643e+01'
+			minl = mins.split()
+			maxl = maxs.split()
+			self.params['minposx'] = int(minl[0]) + self.params['legwidth']
+			self.params['minposy'] = int(minl[1])
+			minr, ming, minb = map(float, minl[2:])
+			self.params['maxposx'] = int(maxl[0]) + self.params['legwidth']
+			self.params['maxposy'] = int(maxl[1])
+			maxr, maxg, maxb = map(float, maxl[2:])
 		else:
-			pex_proc = self.call_one(pex_cmd,  'compute extrema', out=PIPE)
-			mins = pex_proc.stdout.readline()
-			maxs = pex_proc.stdout.readline()
-			pex_proc.stdout.close()
-		minl = mins.split()
-		if len(minl) != 5:
-			self.raise_on_error('determine extrema',
-					'Invalid minimum data from pextrem')
-		self.params['minposx'] = int(minl[0]) + self.params['legwidth']
-		self.params['minposy'] = int(minl[1])
-		minr, ming, minb = map(float, minl[2:])
+			min_pt, max_pt = pyradiance.pextrem(self.params['picture'], original=True)
+			self.params['minposx'] = min_pt.x + self.params['legwidth']
+			self.params['minposy'] = min_pt.y
+			minr, ming, minb = min_pt.R, min_pt.G, min_pt.B
+			self.params['maxposx'] = max_pt.x + self.params['legwidth']
+			self.params['maxposy'] = max_pt.y
+			maxr, maxg, maxb = max_pt.R, max_pt.G, max_pt.B
 		minval = (minr*0.27 + ming*0.67 + minb*0.06) * self.params['mult']
-		maxl = maxs.split()
-		if len(maxl) != 5:
-			self.raise_on_error('determine extrema',
-					'Invalid maximum data from pextrem')
-		self.params['maxposx'] = int(maxl[0]) + self.params['legwidth']
-		self.params['maxposy'] = int(maxl[1])
-		maxr, maxg, maxb = map(float, maxl[2:])
 		maxval = (maxr*0.27 + maxg*0.67 + maxb*0.06) * self.params['mult']
 		cmd = ('psign -s -0.15 -a 2 -h 16 %.4g' % minval).split()
 		self.call_one(cmd,'create minimum label',out=self.params['minvpic_fn'])
