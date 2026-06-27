@@ -15,6 +15,7 @@ import argparse
 import pyradiance
 
 from pyradlib.pyrad_proc import PIPE, Error, ProcMixin
+from pyradiance.anci import BINPATH, handle_called_process_error
 
 SHORTPROGN = os.path.splitext(os.path.basename(sys.argv[0]))[0]
 
@@ -68,7 +69,7 @@ class Phisto(ProcMixin):
 		if not self.donothing:
 			rc_data = pyradiance.rcalc(self.tmpdata, inform='f',
 									   expr='L=$1*179;cond=L-1e-7;$1=log10(L)')
-		hi_cmd = ['histo', lmin, lmax, '777']
+		hi_cmd = [str(BINPATH / 'histo'), lmin, lmax, '777']
 		hi_proc = self.call_one(hi_cmd, 'compute histogram', _in=PIPE, out=PIPE)
 		if not self.donothing:
 			hi_proc.stdin.write(rc_data)
