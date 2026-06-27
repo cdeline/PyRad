@@ -13,12 +13,15 @@ import tempfile
 import argparse
 import pyradiance
 
-# Handle monkey-patching of pyradiance
 from pyradiance.anci import BINPATH, handle_called_process_error
 import subprocess as sp
+
+
+'''
+# Handle monkey-patching of pyradiance
+
 from pathlib import Path
 from typing import NamedTuple, Sequence
-
 class Pcomb:
     def __init__(
         self,
@@ -111,7 +114,7 @@ class Pcomb:
         return sp.run(self.cmd, input=self.stdin, stdout=sp.PIPE, check=True).stdout
 
 pyradiance.Pcomb = Pcomb
-
+'''
 
 from pyradlib.pyrad_proc import PIPE, Error, ProcMixin
 
@@ -420,7 +423,7 @@ class Falsecolor(ProcMixin):
 
 	def create_palettes(self):
 		if self.params['showpal']:
-			comb_cmdl = ['pcompos', '-a', '1']
+			comb_cmdl = [str(BINPATH / 'pcompos'), '-a', '1']
 			for pal in PALETTES:
 				fcimg = os.path.join(self.tmpdir, '%s.hdr' % pal)
 				lbimg = os.path.join(self.tmpdir, '%s_label.hdr' % pal)
@@ -429,7 +432,7 @@ class Falsecolor(ProcMixin):
 						f.write(pyradiance.px.psign(pal, background=(0.0, 0.0, 0.0),
 								foreground=(1.0, 1.0, 1.0), height=20, fontfile=''))
 
-				pcb_cmd = ['pcomb', '-f', self.pc0fn, '-e', 'v=x/256', '-e',
+				pcb_cmd = [str(BINPATH / 'pcomb'), '-f', self.pc0fn, '-e', 'v=x/256', '-e',
 						'ro=clip(%s_red(v));'
 						'go=clip(%s_grn(v));'
 						'bo=clip(%s_blu(v));' % (pal,pal,pal),
