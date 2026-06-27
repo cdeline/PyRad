@@ -13,108 +13,10 @@ import tempfile
 import argparse
 import pyradiance
 
-from pyradiance.anci import BINPATH, handle_called_process_error
-import subprocess as sp
+from pyradiance.anci import BINPATH
+#import subprocess as sp
 
 
-'''
-# Handle monkey-patching of pyradiance
-
-from pathlib import Path
-from typing import NamedTuple, Sequence
-class Pcomb:
-    def __init__(
-        self,
-        xres: None | int = None,
-        yres: None | int = None,
-        inform: str = "a",
-        fout: bool = True,
-        header: bool = False,
-        expression: None | str | Sequence[str] = None,
-        source: None | str | Sequence[str] = None,
-    ):
-        """combine Radiance pictures and/or float matrices
-
-        Args:
-            xres: horizontal resolution
-            yres: vertical resolution
-            inform: input data format. Default is "a" for ascii.
-            fout: if True, write output to file
-            header: if True, write header
-            expression: expression or list of expressions
-            source: source cal file or list of source cal files
-        """
-        self.stdin: None | bytes = None
-        self.cmd = [str(BINPATH / "pcomb")]
-        if xres is not None:
-            self.cmd.extend(["-x", str(xres)])
-        if yres is not None:
-            self.cmd.extend(["-y", str(yres)])
-        if inform != "a":
-            self.cmd.extend(["-i", inform])
-        if fout:
-            self.cmd.append("-ff")
-        if header:
-            self.cmd.append("-h")
-        if expression is not None:
-            if isinstance(expression, str):
-                self.cmd.extend(["-e", expression])
-            else:
-                for expr in expression:
-                    self.cmd.extend(["-e", expr])
-        if source is not None:
-            if isinstance(source, str):
-                self.cmd.extend(["-f", source])
-            else:
-                for src in source:
-                    self.cmd.extend(["-f", src])
-        # output dimensions alone are sufficient; no image input required
-        self.has_input = xres is not None and yres is not None
-
-    def add(
-        self,
-        image: "Path | str | bytes | Pcomb",
-        original: bool = False,
-        scaler: float = 1.0,
-    ) -> "Pcomb":
-        """Add images to command.
-
-        Args:
-            image: Input image file, bytes, or another Pcomb instance to pipe from
-            original: keep original exposure
-            scaler: Scaling factor
-
-        Returns:
-            self
-        """
-        if original:
-            self.cmd.append("-o")
-        self.cmd.extend(["-s", str(scaler)])
-        if isinstance(image, Pcomb):
-            if self.stdin is not None:
-                raise ValueError("Only one piped/bytes input is allowed with pcomb.")
-            self.stdin = image()
-            self.cmd.append("-")
-        elif isinstance(image, bytes):
-            if self.stdin is not None:
-                raise ValueError("Only one bytes input is allowed with pcomb.")
-            self.stdin = image
-            self.cmd.append("-")
-        elif isinstance(image, (str, Path)):
-            self.cmd.append(str(image))
-        else:
-            raise ValueError(f"Unsupported input type: {type(image)}")
-        self.has_input = True
-        return self
-
-    @handle_called_process_error
-    def __call__(self):
-        if not self.has_input:
-            raise ValueError("No input images, call .add() to add one")
-        return sp.run(self.cmd, input=self.stdin, stdout=sp.PIPE, check=True).stdout
-
-pyradiance.Pcomb = Pcomb
-'''
 
 from pyradlib.pyrad_proc import PIPE, Error, ProcMixin
 
@@ -326,13 +228,15 @@ class Falsecolor(ProcMixin):
 			else: y2 = y
 			psign_ilines.append('%.1f' % (scale * y2))
 		height = math.floor(self.params['legheight']/self.params['ndivs']+0.5)
+		psign_cmd = [str(BINPATH / 'psign'),
+				'-s', '-0.15', '-cf', '1', '1', '1',
+				'-cb', '0', '0', '0', '-h', str(height)]
+		psign_proc = self.call_one(psign_cmd, 'create scale labels',
+				_in=PIPE, out=self.params['slabpic_fn'])
 		if not self.donothing:
-			psign_cmd = [str(BINPATH / 'psign'),
-					'-s', '-0.15', '-cf', '1', '1', '1',
-					'-cb', '0', '0', '0', '-h', str(height)]
-			text_in = '\n'.join(psign_ilines).encode()
-			with open(self.params['slabpic_fn'], 'wb') as f:
-				f.write(sp.run(psign_cmd, input=text_in, stdout=sp.PIPE, check=True).stdout)
+			psign_proc.stdin.write('\n'.join(psign_ilines).encode())
+			psign_proc.stdin.close()
+			psign_proc.wait()
 		pc = pyradiance.Pcomb(expression='lo=1-gi(1)', fout=False)
 		pc.cmd.append(self.params['slabpic_fn'])
 		self.call_one(pc.cmd, 'create inverted label',
